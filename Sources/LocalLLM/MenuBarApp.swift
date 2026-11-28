@@ -287,6 +287,20 @@ final class AppState: ObservableObject {
         }
     }
 
+    @Published var cleaning = false
+    @Published var cleanResult: String?
+
+    func cleanMemory(adminPurge: Bool = false) {
+        cleaning = true
+        Task {
+            var opt = MemoryCleanOptions()
+            opt.adminPurge = adminPurge
+            let r = await MemoryCleaner.clean(opt, app: AppCoordinator.shared)
+            let msg = String(format: "Liberados %+.2f GB · disponible %.1f GB", Double(r.freedBytes) / 1_073_741_824, gib(r.availableAfterBytes))
+            await MainActor.run { self.cleaning = false; self.cleanResult = msg; self.refresh() }
+        }
+    }
+
     func syncGit() {
         syncing = true
         Task {
@@ -395,6 +409,26 @@ struct MenuContentView: View {
                     Label(state.syncing ? "Buscando…" : "Buscar actualizaciones ahora", systemImage: "arrow.clockwise")
                 }
                 .disabled(state.syncing)
+            }
+
+            Divider()
+
+            HStack {
+                Button {
+                    state.cleanMemory()
+                } label: {
+                    Label(state.cleaning ? "Liberando…" : "Liberar memoria", systemImage: "memorychip")
+                }
+                .disabled(state.cleaning)
+                .help("Descarga el modelo si está ocioso y hace que macOS suelte caché de archivos e inactiva, sin llegar al swap")
+                Menu {
+                    Button("Limpieza profunda (purge, pide contraseña)…") { state.cleanMemory(adminPurge: true) }
+                } label: { EmptyView() }
+                .menuStyle(.borderlessButton).fixedSize().disabled(state.cleaning)
+                Spacer()
+            }
+            if let r = state.cleanResult {
+                Text(r).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
 
             Divider()

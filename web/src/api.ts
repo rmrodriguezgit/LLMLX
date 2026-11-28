@@ -26,6 +26,8 @@ export const api = {
   health: () => getJSON<Health>("/health"),
   metrics: (window: string) => getJSON<Metrics>(`/v1/metrics?window=${encodeURIComponent(window)}`),
   timeseries: (window: string) => getJSON<Timeseries>(`/v1/metrics/timeseries?window=${encodeURIComponent(window)}`),
+  cleanMemory: (body: { unloadModel?: boolean; trimCaches?: boolean } = {}) =>
+    postJSON<{ ok: boolean; freedBytes: number; availableAfterBytes: number; steps: string[] }>("/v1/system/memory/clean", body),
   memory: () => getJSON<MemoryInfo>("/v1/system/memory"),
   profile: () => getJSON<HardwareProfile>("/v1/hardware-profile"),
   models: () => getJSON<ModelsInfo>("/v1/system/models"),

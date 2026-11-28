@@ -286,6 +286,14 @@ final class InferenceGateway {
             await w.sendJSON(.ok, app.timeseriesPayload(window: req.query["window"]), headers: cors)
         case (.GET, "/v1/system/memory"):
             await w.sendJSON(.ok, app.memoryPayload(), headers: cors)
+        case (.POST, "/v1/system/memory/clean"):
+            guard sameOrigin(req) else { await w.sendJSON(.forbidden, ["ok": false, "detail": "origen no permitido"], headers: cors); return }
+            let body = JSON.object(req.body) ?? [:]
+            var opt = MemoryCleanOptions()
+            if let v = body["unloadModel"] as? Bool { opt.unloadModel = v }
+            if let v = body["trimCaches"] as? Bool { opt.trimCaches = v }
+            let report = await MemoryCleaner.clean(opt, app: app)
+            await w.sendJSON(.ok, ((JSON.dictionary(report) as? [String: Any]) ?? [:]).merging(["ok": true]) { $1 }, headers: cors)
         case (.GET, "/v1/system/models"):
             await w.sendJSON(.ok, app.modelsPayload(), headers: cors)
         case (.POST, "/v1/system/model"):

@@ -32,8 +32,26 @@ export const memoryView: View = {
       emptyText: "Recolectando muestras…",
     });
     bindTips(root);
+    const btn = root.querySelector<HTMLButtonElement>("#btn-clean");
+    const out = root.querySelector<HTMLElement>("#clean-out")!;
+    if (lastClean) out.textContent = lastClean;
+    btn?.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "Liberando…";
+      try {
+        const r = await api.cleanMemory({ unloadModel: root.querySelector<HTMLInputElement>("#clean-model")?.checked ?? true });
+        lastClean = `Liberados ${(r.freedBytes / GiB).toFixed(2)} GB · disponible ${gb(r.availableAfterBytes)} — ${r.steps.join(" · ")}`;
+      } catch (e) {
+        lastClean = `Error: ${(e as Error).message}`;
+      }
+      out.textContent = lastClean;
+      btn.disabled = false;
+      btn.textContent = "Liberar memoria";
+    });
   },
 };
+
+let lastClean = "";
 
 function layout(info: MemoryInfo): string {
   const s = info.now;
@@ -98,6 +116,9 @@ function layout(info: MemoryInfo): string {
 
   return `${kpis}
     <div class="grid">
+      ${card("Liberar memoria", `<p>Hace que macOS suelte la caché de archivos y las páginas inactivas sin llegar al swap, y opcionalmente descarga el modelo ocioso. Todo local, sin contraseña.</p>
+        <label><input type="checkbox" id="clean-model" checked> Descargar el modelo si no hay generaciones en curso</label>
+        <p><button id="btn-clean" class="btn">Liberar memoria</button></p><div id="clean-out" class="note"></div>`, { span: 3 })}
       ${card("Composición de la memoria unificada", composition + `<div class="note">${breaker}</div>`, { span: 2 })}
       ${card("Detalle Mach VM", vm, { sub: "host_statistics64" })}
       ${card("RAM disponible — últimos 15 min", '<div id="ch-free" class="chart-host"></div>', { span: 2, sub: "Muestreo cada 2 s" })}
