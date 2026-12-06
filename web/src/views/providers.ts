@@ -12,11 +12,12 @@ const PRESETS: Record<string, { label: string; p: ProviderInfo }> = {
   openai: { label: "ChatGPT (OpenAI)", p: { id: "openai", type: "openai", name: "ChatGPT (OpenAI)", enabled: true, baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5" } },
   localia: { label: "LocalIA (servidor Ubuntu)", p: { id: "localia", type: "openai", name: "LocalIA (servidor Ubuntu)", enabled: true, baseUrl: "https://192.168.4.59:8443/v1", defaultModel: "" } },
   lmstudio: { label: "LM Studio / vLLM / otro OpenAI-compatible", p: { id: "custom", type: "openai", name: "Servidor OpenAI-compatible", enabled: true, baseUrl: "http://127.0.0.1:1234/v1", defaultModel: "" } },
+  ollama: { label: "Otro servidor Ollama (API nativa)", p: { id: "ollama2", type: "ollama-remote", name: "Servidor Ollama", enabled: true, baseUrl: "http://host:11434", defaultModel: "" } },
   openrouter: { label: "OpenRouter", p: { id: "openrouter", type: "openai", name: "OpenRouter", enabled: true, baseUrl: "https://openrouter.ai/api/v1", defaultModel: "" } },
 };
 
 const TYPE_LABEL: Record<ProviderKind, string> = {
-  ollama: "Ollama (este Mac)", openai: "OpenAI-compatible", anthropic: "Anthropic (Claude)",
+  ollama: "Ollama (este Mac)", openai: "OpenAI-compatible", anthropic: "Anthropic (Claude)", "ollama-remote": "Ollama remoto (API nativa)",
 };
 
 const st = {
@@ -99,13 +100,13 @@ function providerCard(p: ProviderInfo, i: number): string {
       <button type="button" class="btn btn-small" data-act="test" data-i="${i}">Probar</button>${test ? `<p class="small">${test}</p>` : ""}`,
       { sub: TYPE_LABEL.ollama });
   }
-  const keyPh = p.hasApiKey ? `guardada (${p.apiKeyHint ?? "••••"}) · deja vacío para conservarla` : (p.type === "anthropic" ? "sk-ant-…" : "sk-… o clave de LocalIA");
+  const keyPh = p.hasApiKey ? `guardada (${p.apiKeyHint ?? "••••"}) · deja vacío para conservarla` : (p.type === "anthropic" ? "sk-ant-…" : p.type === "ollama-remote" ? "opcional (Bearer)" : "sk-… o clave de LocalIA");
   const body = `${head}
     <div class="prov-form">
       ${field(i, "id", "Id (prefijo del modelo)", p.id, "mono")}
       ${field(i, "name", "Nombre", p.name)}
       <label class="field"><span>Tipo</span><select data-i="${i}" data-k="type">
-        ${(["openai", "anthropic"] as ProviderKind[]).map((t) => `<option value="${t}" ${t === p.type ? "selected" : ""}>${TYPE_LABEL[t]}</option>`).join("")}
+        ${(["openai", "anthropic", "ollama-remote"] as ProviderKind[]).map((t) => `<option value="${t}" ${t === p.type ? "selected" : ""}>${TYPE_LABEL[t]}</option>`).join("")}
       </select></label>
       ${field(i, "baseUrl", "URL base", p.baseUrl ?? "", "mono")}
       <label class="field"><span>Clave API</span><input type="password" autocomplete="off" data-i="${i}" data-k="apiKey" value="${esc(p.apiKey ?? "")}" placeholder="${esc(keyPh)}"></label>

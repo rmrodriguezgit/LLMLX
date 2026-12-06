@@ -239,7 +239,7 @@ export interface Health {
   defaultProvider?: string;
 }
 
-export type ProviderKind = "ollama" | "openai" | "anthropic";
+export type ProviderKind = "ollama" | "openai" | "anthropic" | "ollama-remote";
 
 export interface ProviderInfo {
   id: string;

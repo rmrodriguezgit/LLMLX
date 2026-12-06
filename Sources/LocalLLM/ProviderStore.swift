@@ -14,6 +14,9 @@ enum ProviderKind: String, Codable {
     case openai
     /// Claude through the native Anthropic Messages API.
     case anthropic
+    /// Another Ollama server reached through its native API (`/api/chat`, `/api/tags`), e.g. a
+    /// proxy that does not expose Ollama's OpenAI-compatible `/v1` routes.
+    case ollamaRemote = "ollama-remote"
 }
 
 struct ProviderConfig: Codable, Equatable {
@@ -79,11 +82,14 @@ struct ProviderConfig: Codable, Equatable {
             switch type {
             case .anthropic: s = "https://api.anthropic.com"
             case .openai: s = "https://api.openai.com/v1"
-            case .ollama: return nil
+            case .ollama, .ollamaRemote: return nil
             }
         }
         while s.hasSuffix("/") { s.removeLast() }
         if type == .anthropic, s.hasSuffix("/v1") { s.removeLast(3) }
+        if type == .ollamaRemote {
+            for suffix in ["/api", "/v1"] where s.hasSuffix(suffix) { s.removeLast(suffix.count) }
+        }
         return URL(string: s)
     }
 }
@@ -280,7 +286,7 @@ final class ProviderStore: @unchecked Sendable {
                 throw ProviderError.invalid("id \"\(p.id)\" no válido: usa minúsculas, números, '-', '_' o '.' (máx. 32)")
             }
             guard seen.insert(p.id).inserted else { throw ProviderError.invalid("id duplicado: \(p.id)") }
-            if p.type == .ollama && p.id != "local" { throw ProviderError.invalid("el tipo ollama está reservado para \"local\"; usa el tipo openai con http://host:11434/v1 para otro servidor Ollama") }
+            if p.type == .ollama && p.id != "local" { throw ProviderError.invalid("el tipo ollama está reservado para \"local\"; usa el tipo ollama-remote (http://host:11434) o openai (http://host:11434/v1) para otro servidor Ollama") }
             if p.id == "local" && p.type != .ollama { throw ProviderError.invalid("\"local\" debe ser de tipo ollama") }
             if !p.isLocal {
                 guard let u = p.resolvedBaseURL, let scheme = u.scheme, ["http", "https"].contains(scheme), u.host != nil else {

@@ -106,6 +106,7 @@ Abre **Proveedores LLM** en el panel (`http://127.0.0.1:11500/dashboard/#/provee
 | `ollama` | El Ollama embebido en este Mac (id `local`, siempre activo) | — |
 | `openai` | Cualquier API compatible con OpenAI: ChatGPT, **LocalIA** (servidor Ubuntu), LM Studio, vLLM, OpenRouter, otro Ollama (`http://host:11434/v1`) | `https://api.openai.com/v1`, `https://192.168.4.59:8443/v1` |
 | `anthropic` | Claude con la API nativa de Messages | `https://api.anthropic.com` |
+| `ollama-remote` | Otro servidor Ollama por su API nativa (`/api/chat`, `/api/tags`), p. ej. **Nano** (`nano.quantlabs.site`), cuyo proxy no expone `/v1` | `http://nano.quantlabs.site:8080`, `http://host:11434` |
 
 Cómo se elige el destino de cada petición:
 

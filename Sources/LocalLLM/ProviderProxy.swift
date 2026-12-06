@@ -5,7 +5,8 @@ import NIOHTTP1
 //
 //   client format (what the app sent)        upstream (provider type)
 //   /v1/chat/completions, /v1/completions ─┐  openai     → OpenAI-compatible relay (no translation)
-//   /api/chat, /api/generate (Ollama)      ─┴► anthropic  → native Messages API (/v1/messages)
+//   /api/chat, /api/generate (Ollama)      ─┼► anthropic  → native Messages API (/v1/messages)
+//                                          └► ollama-remote → native Ollama /api/chat (NDJSON)
 //
 // Requests are converted to a small canonical form, sent upstream, and the upstream stream is
 // re-encoded event by event in the client's own format (OpenAI SSE or Ollama NDJSON), so every
@@ -197,6 +198,36 @@ struct CanonRequest {
         return b
     }
 
+    /// Native Ollama `/api/chat` body (for `ollama-remote` providers).
+    func ollamaBody(model: String) -> [String: Any] {
+        var msgs: [[String: Any]] = []
+        let sys = system.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if !sys.isEmpty { msgs.append(["role": "system", "content": sys]) }
+        for m in messages {
+            var d: [String: Any] = ["role": m.role, "content": m.text]
+            let images = m.parts.compactMap { p -> String? in if case .image(_, let b64) = p { return b64 }; return nil }
+            if !images.isEmpty { d["images"] = images }
+            if !m.toolCalls.isEmpty {
+                d["tool_calls"] = m.toolCalls.map { tc -> [String: Any] in
+                    ["function": ["name": tc.name, "arguments": JSON.object(Data(tc.arguments.utf8)) ?? [String: Any]()]]
+                }
+            }
+            msgs.append(d)
+        }
+        var b: [String: Any] = ["model": model, "messages": msgs, "stream": stream]
+        var o: [String: Any] = [:]
+        if let n = maxTokens { o["num_predict"] = n }
+        if let t = temperature { o["temperature"] = t }
+        if let t = topP { o["top_p"] = t }
+        if let s = stop, !s.isEmpty { o["stop"] = s }
+        if !o.isEmpty { b["options"] = o }
+        if let t = tools, !t.isEmpty { b["tools"] = t }
+        if let e = effort, think != false { b["think"] = ["low", "medium", "high"].contains(e) ? e : true }
+        else if let t = think { b["think"] = t }
+        if jsonMode { b["format"] = "json" }
+        return b
+    }
+
     /// Claude Messages API body (API version 2026-10-21: no temperature/top_p/top_k; forced tool_choice
     /// is rejected by the newest models, so it degrades to "auto").
     func anthropicBody(model: String, provider: ProviderConfig) -> (body: [String: Any], beta: String?) {
@@ -355,6 +386,41 @@ struct AnthropicParser {
         let prompt = (JSON.int(u["input_tokens"]) ?? 0) + (JSON.int(u["cache_read_input_tokens"]) ?? 0) + (JSON.int(u["cache_creation_input_tokens"]) ?? 0)
         ev.append(.usage(prompt: prompt, completion: JSON.int(u["output_tokens"])))
         ev.append(.finish(finishReason(o["stop_reason"] as? String)))
+        return ev
+    }
+}
+
+/// Native Ollama NDJSON (`/api/chat`) → events (used for `ollama-remote` providers).
+struct OllamaParser {
+    private var tools = 0
+
+    mutating func feed(line: String) -> [UpstreamEvent] {
+        guard let o = JSON.object(Data(line.utf8)) else { return [] }
+        return events(o)
+    }
+
+    static func full(_ o: [String: Any]) -> [UpstreamEvent] {
+        var p = OllamaParser()
+        return p.events(o)
+    }
+
+    private mutating func events(_ o: [String: Any]) -> [UpstreamEvent] {
+        if let e = o["error"] { return [.error(OpenAIParser.message(e))] }
+        var ev: [UpstreamEvent] = []
+        if let m = o["model"] as? String { ev.append(.model(m)) }
+        let msg = o["message"] as? [String: Any] ?? [:]
+        if let t = msg["thinking"] as? String, !t.isEmpty { ev.append(.thinking(t)) }
+        if let t = (msg["content"] as? String) ?? (o["response"] as? String), !t.isEmpty { ev.append(.text(t)) }
+        for tc in msg["tool_calls"] as? [[String: Any]] ?? [] {
+            let fn = tc["function"] as? [String: Any] ?? [:]
+            ev.append(.toolStart(index: tools, id: tc["id"] as? String ?? "call_\(tools)", name: fn["name"] as? String ?? ""))
+            ev.append(.toolArgs(index: tools, CanonRequest.argumentsString(fn["arguments"])))
+            tools += 1
+        }
+        if o["done"] as? Bool == true {
+            ev.append(.usage(prompt: JSON.int(o["prompt_eval_count"]), completion: JSON.int(o["eval_count"])))
+            ev.append(.finish(tools > 0 ? "tool_calls" : (o["done_reason"] as? String == "length" ? "length" : "stop")))
+        }
         return ev
     }
 }
@@ -674,7 +740,10 @@ extension InferenceGateway {
         let up: URLRequest
         var anthropic = AnthropicParser()
         var openai = OpenAIParser()
-        if p.type == .anthropic {
+        var ollama = OllamaParser()
+        if p.type == .ollamaRemote {
+            up = makeRequest(p, url: base.appendingPathComponent("api/chat"), body: canon.ollamaBody(model: model))
+        } else if p.type == .anthropic {
             let (body, beta) = canon.anthropicBody(model: model, provider: p)
             var r = makeRequest(p, url: base.appendingPathComponent("v1/messages"), body: body)
             if let beta { r.setValue(beta, forHTTPHeaderField: "anthropic-beta") }
@@ -698,7 +767,8 @@ extension InferenceGateway {
                     await sendError(w, kind, HTTPResponseStatus(statusCode: status), msg, extra)
                     return
                 }
-                let events = p.type == .anthropic ? AnthropicParser.full(obj) : OpenAIParser.full(obj)
+                let events = p.type == .anthropic ? AnthropicParser.full(obj)
+                           : p.type == .ollamaRemote ? OllamaParser.full(obj) : OpenAIParser.full(obj)
                 events.forEach { _ = enc.encode($0) }
                 enc.fill(&record, endMs: monotonicMs(), streamed: false)
                 await w.sendJSON(.ok, enc.fullResponse(), headers: extra)
@@ -717,7 +787,8 @@ extension InferenceGateway {
                 }
                 try await w.startStream(status: .ok, headers: extra + [("Content-Type", enc.contentType)])
                 for try await line in bytes.lines {
-                    let events = p.type == .anthropic ? anthropic.feed(line: line) : openai.feed(line: line)
+                    let events = p.type == .anthropic ? anthropic.feed(line: line)
+                               : p.type == .ollamaRemote ? ollama.feed(line: line) : openai.feed(line: line)
                     for e in events {
                         let out = enc.encode(e)
                         if !out.isEmpty { try await w.write(out) }
@@ -815,7 +886,8 @@ extension InferenceGateway {
 
     func listRemoteModels(_ p: ProviderConfig) async -> (ok: Bool, status: Int, models: [String], detail: String) {
         guard let base = p.resolvedBaseURL else { return (false, 0, [], "baseUrl no válida") }
-        let url = p.type == .anthropic ? base.appendingPathComponent("v1/models") : base.appendingPathComponent("models")
+        let url = p.type == .anthropic ? base.appendingPathComponent("v1/models")
+                : p.type == .ollamaRemote ? base.appendingPathComponent("api/tags") : base.appendingPathComponent("models")
         var r = makeRequest(p, url: url, body: nil, method: "GET")
         if p.type == .anthropic, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             c.queryItems = [URLQueryItem(name: "limit", value: "100")]
@@ -826,7 +898,10 @@ extension InferenceGateway {
             let (data, resp) = try await app.providers.session(for: p).data(for: r)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard status < 400 else { return (false, status, [], upstreamMessage(data, status: status, provider: p)) }
-            let ids = ((JSON.object(data)?["data"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }.sorted()
+            let obj = JSON.object(data)
+            let ids = p.type == .ollamaRemote
+                ? ((obj?["models"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }.sorted()
+                : ((obj?["data"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }.sorted()
             return (true, status, ids, "conexión correcta: \(ids.count) modelo(s)")
         } catch {
             return (false, 0, [], error.localizedDescription)
