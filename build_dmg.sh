@@ -109,6 +109,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- Plain HTTP only for Nano (nano.quantlabs.site, reached over Tailscale), whose proxy has no TLS. -->
+  <key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict>
+    <key>quantlabs.site</key><dict>
+      <key>NSIncludesSubdomains</key><true/>
+      <key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+    </dict>
+  </dict></dict>
   <key>NSHumanReadableCopyright</key><string>LLMLX</string>
   <key>LLMLXCommit</key><string>$COMMIT</string>
   <key>LLMLXRemote</key><string>$REMOTE_URL</string>

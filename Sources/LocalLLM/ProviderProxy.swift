@@ -760,15 +760,24 @@ extension InferenceGateway {
                 let (data, resp) = try await session.data(for: up)
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 502
                 record.status = status
-                guard status < 400, let obj = JSON.object(data) else {
+                // Some Ollama proxies (Nano) ignore "stream": false and answer NDJSON anyway.
+                let ndjson = p.type == .ollamaRemote && status < 400 && JSON.object(data) == nil
+                    ? String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init) : []
+                guard status < 400, let obj = JSON.object(data) ?? (ndjson.isEmpty ? nil : [:]) else {
                     let msg = upstreamMessage(data, status: status, provider: p)
                     record.error = msg; record.totalMs = monotonicMs() - start
                     app.tracker.record(record)
                     await sendError(w, kind, HTTPResponseStatus(statusCode: status), msg, extra)
                     return
                 }
-                let events = p.type == .anthropic ? AnthropicParser.full(obj)
+                var events: [UpstreamEvent]
+                if !ndjson.isEmpty {
+                    events = []
+                    for line in ndjson { events += ollama.feed(line: line) }
+                } else {
+                    events = p.type == .anthropic ? AnthropicParser.full(obj)
                            : p.type == .ollamaRemote ? OllamaParser.full(obj) : OpenAIParser.full(obj)
+                }
                 events.forEach { _ = enc.encode($0) }
                 enc.fill(&record, endMs: monotonicMs(), streamed: false)
                 await w.sendJSON(.ok, enc.fullResponse(), headers: extra)
